@@ -9,11 +9,11 @@
 /*
  * Give new tasks half a slice to ease into the competition.
  */
-#define SCHED_FEAT_PLACE_DEADLINE_INITIAL 0
+#define SCHED_FEAT_PLACE_DEADLINE_INITIAL 1
 /*
  * Preserve relative virtual deadline on 'migration'.
  */
-#define SCHED_FEAT_PLACE_REL_DEADLINE 0
+#define SCHED_FEAT_PLACE_REL_DEADLINE 1
 /*
  * Inhibit (wakeup) preemption until the current task has either matched the
  * 0-lag point or until is has exhausted it's slice.
@@ -56,7 +56,7 @@
  * DELAY_ZERO clips the lag on dequeue (or wakeup) to 0.
  */
 #define SCHED_FEAT_DELAY_DEQUEUE 1
-#define SCHED_FEAT_DELAY_ZERO 1
+#define SCHED_FEAT_DELAY_ZERO 0
 
 #define SCHED_FEAT_PARANOID_AVG 0
 

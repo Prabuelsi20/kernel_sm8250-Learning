@@ -35,6 +35,7 @@ struct cass_cpu_cand {
 	unsigned long eff_util;
 	unsigned long hard_util;
 	unsigned long util;
+	unsigned int nr_running;
 };
 
 static __always_inline
@@ -77,21 +78,34 @@ void cass_cpu_util(struct cass_cpu_cand *c, int this_cpu, bool sync)
 	c->cap_no_therm = c->cap_orig - min(c->hard_util, c->cap_orig - 1);
 }
 
+/*
+ * Returns true if @c is a CPU with the maximum possible original capacity and
+ * there's only one such CPU in the system (i.e., if @c is the prime CPU).
+ */
+static __always_inline
+bool cass_prime_cpu(const struct cass_cpu_cand *c)
+{
+	/*
+	 * On arm64, the prime CPU is always the last CPU. If it doesn't have
+	 * the same original capacity as the prior CPU, then it is prime.
+	 */
+	return c->cpu == nr_cpu_ids - 1 &&
+	       arch_scale_cpu_capacity(nr_cpu_ids - 2) != SCHED_CAPACITY_SCALE;
+}
+
 /* Returns true if @a is a better CPU than @b */
 static __always_inline
 bool cass_cpu_better(const struct cass_cpu_cand *a,
 		     const struct cass_cpu_cand *b, unsigned long p_util,
-		     unsigned long uc_max, int this_cpu, int prev_cpu,
-		     int prev_llc_id, bool sync)
+		     int this_cpu, int prev_cpu, int prev_llc_id, bool sync,
+		     unsigned int *nr_cands)
 {
 #define cass_cmp(a, b) ({ res = (a) - (b); })
 #define cass_eq(a, b) ({ res = (a) == (b); })
 	long res;
-	unsigned long hyst;
 
 	/* Prefer the CPU that's not overloaded */
-	if (cass_cmp((u64)b->eff_util * a->cap_max,
-		     (u64)a->eff_util * b->cap_max))
+	if (cass_cmp(b->eff_util / b->cap_max, a->eff_util / a->cap_max))
 		goto done;
 
 	/* Prefer the CPU that's less overloaded if they're both overloaded */
@@ -101,22 +115,25 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 		goto done;
 
 	/* Prefer the CPU that fits the task */
-	if (cass_cmp(fits_capacity(p_util, a->cap_max),
-		     fits_capacity(p_util, b->cap_max)))
+	if (cass_cmp(fits_capacity(p_util, a->cpu),
+		     fits_capacity(p_util, b->cpu)))
 		goto done;
 
-	/* Prefer smaller CPUs for tasks capped by uclamp_max below Prime */
-	if (uc_max < SCHED_CAPACITY_SCALE) {
-		bool a_fits = a->cap_orig >= uc_max;
-		bool b_fits = b->cap_orig >= uc_max;
+	/* Prefer the CPU that isn't the single fastest one in the system */
+	if (cass_cmp(cass_prime_cpu(b), cass_prime_cpu(a)))
+		goto done;
 
-		/* Prefer a CPU that satisfies the cap over one that doesn't */
-		if (cass_cmp(a_fits, b_fits))
-			goto done;
-
-		/* Among CPUs that satisfy the cap, prefer the smaller one */
-		if (a_fits && b_fits && cass_cmp(b->cap_orig, a->cap_orig))
-			goto done;
+	/*
+	 * Burst-wake protection: PELT utilization lags behind reality during
+	 * burst wakes. If a CPU has a significantly higher runqueue depth
+	 * (e.g., a gap of 2 or more tasks), penalize it to prevent pile-ups.
+	 */
+	if (a->nr_running >= b->nr_running + 2) {
+		res = -1;
+		goto done;
+	} else if (b->nr_running >= a->nr_running + 2) {
+		res = 1;
+		goto done;
 	}
 
 	/* Prefer the CPU with lower relative utilization */
@@ -127,29 +144,15 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(!!a->exit_lat, !!b->exit_lat))
 		goto done;
 
-	/*
-	 * When both CPUs are idle, keep the previous CPU slightly stickier:
-	 * require a small relative-util advantage to move away from it.
-	 */
-	if (a->exit_lat && b->exit_lat) {
-		hyst = SCHED_CAPACITY_SCALE / 64; //~1.5%
-
-		if (a->cpu == prev_cpu && b->cpu != prev_cpu &&
-		    a->util <= b->util + hyst) {
-			res = 1;
+	if (sync) {
+		/* Prefer the current CPU for sync wakes */
+		if (cass_eq(a->cpu, this_cpu))
 			goto done;
-		}
-
-		if (b->cpu == prev_cpu && a->cpu != prev_cpu &&
-		    b->util <= a->util + hyst) {
-			res = -1;
+		if (b->cpu == this_cpu) {
+			res = -1; /* Explicitly mark 'b' as winner to avoid res=0 tie */
 			goto done;
 		}
 	}
-
-	/* Prefer the current CPU for sync wakes */
-	if (sync && (cass_eq(a->cpu, this_cpu) || !cass_cmp(b->cpu, this_cpu)))
-		goto done;
 
 	/* Prefer the CPU with higher capacity */
 	if (cass_cmp(a->cap, b->cap))
@@ -159,26 +162,39 @@ bool cass_cpu_better(const struct cass_cpu_cand *a,
 	if (cass_cmp(b->exit_lat, a->exit_lat))
 		goto done;
 
-	/* Prefer the previous CPU */
-	if (cass_eq(a->cpu, prev_cpu) || !cass_cmp(b->cpu, prev_cpu))
+	if (cass_eq(a->cpu, prev_cpu))
 		goto done;
+	if (b->cpu == prev_cpu) {
+		res = -1; /* Explicitly mark 'b' as winner to avoid res=0 tie */
+		goto done;
+	}
 
-	/*
-	 * Prefer the CPU that shares a cache with the previous CPU.
-	 *
-	 * prev_llc_id is negative when all CPUs share the same LLC (DynamIQ)
-	 * or when sched domains are torn down. In both cases, sd_llc_id cannot
-	 * differentiate candidates. So, we skip it.
-	 */
-	if (prev_llc_id >= 0 &&
-	    cass_cmp(per_cpu(sd_llc_id, a->cpu) == prev_llc_id,
-		     per_cpu(sd_llc_id, b->cpu) == prev_llc_id))
-		goto done;
+	if (prev_llc_id >= 0) {
+		/* Prefer the CPU that shares a cache with the previous CPU. */
+		if (cass_cmp(per_cpu(sd_llc_id, a->cpu) == prev_llc_id,
+			     per_cpu(sd_llc_id, b->cpu) == prev_llc_id))
+			goto done;
+	} else {
+		/*
+		 * LLC spans all CPUs (DynamIQ). Clear the residual 'res' value
+		 * from the previous CPU check so perfect ties evaluate to 0.
+		 */
+		res = 0;
+	}
 
 	/* @a isn't a better CPU than @b. @res must be <=0 to indicate such. */
 done:
-	/* @a is a better CPU than @b if @res is positive */
-	return res > 0;
+	/* Strictly better candidate found, reset the reservoir counter */
+	if (res > 0) {
+		*nr_cands = 1;
+		return true;
+	}
+
+	/* Perfect tie, apply reservoir sampling for a 1/N chance to swap */
+	if (res == 0 && !reciprocal_scale(sched_rng(), ++(*nr_cands)))
+		return true;
+
+	return false;
 }
 
 static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt)
@@ -186,7 +202,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	/* Initialize @best such that @best always has a valid CPU at the end */
 	struct cass_cpu_cand cands[2], *best = cands;
 	int this_cpu = raw_smp_processor_id();
-	unsigned long p_util, uc_min, uc_max;
+	unsigned int nr_cands = 1;
+	unsigned long p_util, uc_min;
 	bool has_idle = false;
 	int cidx = 0, cpu, prev_llc_id;
 
@@ -196,7 +213,6 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	 */
 	p_util = rt ? 0 : task_util_est(p);
 	uc_min = uclamp_eff_value(p, UCLAMP_MIN);
-	uc_max = uclamp_eff_value(p, UCLAMP_MAX);
 
 	/*
 	 * When the LLC spans all CPUs (e.g. DynamIQ), every candidate shares
@@ -231,6 +247,9 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
 
+		/* Track instantaneous runqueue depth to detect burst wakes */
+		curr->nr_running = READ_ONCE(rq->nr_running);
+
 		/* Get the original, maximum _possible_ capacity of this CPU */
 		curr->cap_orig = arch_scale_cpu_capacity(cpu);
 
@@ -246,6 +265,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * sync wakes, treat the current CPU as idle if @current is the
 		 * only running task.
 		 */
+		curr->cpu = cpu;
 		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
 		    choose_idle_cpu(cpu, p)) {
 			/*
@@ -256,7 +276,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 			 * candidates.
 			 */
 			if (!has_idle &&
-			    uc_min <= arch_scale_min_freq_capacity(cpu)) {
+			    uc_min <= arch_scale_min_freq_capacity(cpu) &&
+			    !cass_prime_cpu(curr)) {
 				/* Discard any previous non-idle candidate */
 				best = curr;
 				has_idle = true;
@@ -279,7 +300,6 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		}
 
 		/* Get this CPU's capacity and utilization */
-		curr->cpu = cpu;
 		cass_cpu_util(curr, this_cpu, sync);
 
 		/*
@@ -297,7 +317,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * overloaded, since the relative utilization calculation
 		 * disregards thermal pressure.
 		 */
-		curr->eff_util = uclamp_rq_util_with(rq, curr->util, p) + curr->hard_util;
+		curr->eff_util = max(curr->util + curr->hard_util, uc_min);
 
 		/* Clamp the utilization to the minimum performance threshold */
 		if (curr->util < uc_min)
@@ -325,8 +345,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 * cidx still needs to be changed to the other candidate slot.
 		 */
 		if (best == curr ||
-		    cass_cpu_better(curr, best, p_util, uc_max, this_cpu,
-				    prev_cpu, prev_llc_id, sync)) {
+		    cass_cpu_better(curr, best, p_util, this_cpu, prev_cpu,
+				    prev_llc_id, sync, &nr_cands)) {
 			best = curr;
 			cidx ^= 1;
 		}

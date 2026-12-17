@@ -1662,6 +1662,8 @@ static int fg_gen4_adjust_ki_coeff_full_soc(struct fg_gen4_chip *chip,
 	} else if (fg->charge_status == POWER_SUPPLY_STATUS_CHARGING) {
 		ki_coeff_full_soc_norm = chip->dt.ki_coeff_full_soc_dischg[0];
 		ki_coeff_full_soc_low = chip->dt.ki_coeff_full_soc_dischg[1];
+	} else {
+		return 0;
 	}
 
 	if (chip->ki_coeff_full_soc[0] == ki_coeff_full_soc_norm &&
@@ -2114,16 +2116,6 @@ static int fg_gen4_get_batt_profile(struct fg_dev *fg)
 	} else {
 #ifdef CONFIG_BATT_VERIFY_BY_DS28E16
 		profile_node = ERR_PTR(-ENXIO);
-
-		if (of_property_read_bool(node, "qcom,j3s-batt-profile") && !fg->profile_already_find) {
-			pr_alert("DTBO Flag found: Forcing j3ssun_5000mah profile\n");
-			fg->profile_already_find = true;
-			/* Avoid retry queueing if verify/retry path exists */
-			retry_batt_profile = BATT_PROFILE_RETRY_COUNT_MAX;
-			profile_node = of_batterydata_get_best_profile(batt_node,
-				fg->batt_id_ohms / 1000, "j3ssun_5000mah");
-        }
-
 		/* if cmdline battery profile vendor is passed to fg driver, use cmdline result */
 		if (is_batt_vendor_gyb && !fg->profile_already_find) {
 			pr_err("is_batt_vendor_gyb is %d\n", is_batt_vendor_gyb);
@@ -3472,7 +3464,7 @@ static int fg_gen4_esr_fast_calib_config(struct fg_gen4_chip *chip, bool en)
 	if (en) {
 		/* Set ESR fast calibration timer to 50 seconds as default */
 		esr_fast_cal_ms = 50000;
-		if (chip->dt.esr_timer_chg_fast > 0 &&
+		if (chip->dt.esr_timer_chg_fast[TIMER_MAX] > 0 &&
 			chip->dt.delta_esr_disable_count > 0)
 			esr_fast_cal_ms = 3 * chip->dt.delta_esr_disable_count *
 				chip->dt.esr_timer_chg_fast[TIMER_MAX] * 1000;

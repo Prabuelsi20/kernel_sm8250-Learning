@@ -24,9 +24,9 @@
  */
 /* max queue in one round of service */
 static const int cfq_quantum = 32;
-static const u64 cfq_fifo_expire[2] = { NSEC_PER_SEC / 4, NSEC_PER_SEC / 8 };
+static const u64 cfq_fifo_expire[2] = { NSEC_PER_SEC / 6, NSEC_PER_SEC / 12 };
 /* maximum backwards seek, in KiB */
-static const int cfq_back_max = 4096;
+static const int cfq_back_max = 1024;
 /* penalty of a backwards seek */
 static const int cfq_back_penalty = 1;
 static const u64 cfq_slice_sync = NSEC_PER_SEC / 10;
@@ -34,7 +34,7 @@ static u64 cfq_slice_async = NSEC_PER_SEC / 25;
 static const int cfq_slice_async_rq = 2;
 static u64 cfq_slice_idle = 0;
 static u64 cfq_group_idle = 0;
-static const u64 cfq_target_latency = (u64)NSEC_PER_SEC * 3/10; /* 300 ms */
+static const u64 cfq_target_latency = (u64)NSEC_PER_SEC * 2/10; /* 200 ms */
 static const int cfq_hist_divisor = 4;
 
 /*
@@ -2384,6 +2384,14 @@ static void cfq_prio_tree_add(struct cfq_data *cfqd, struct cfq_queue *cfqq)
 	struct rb_node **p, *parent;
 	struct cfq_queue *__cfqq;
 
+	/*
+	 * Priority trees are only consumed by cfq_close_cooperator(),
+	 * which is disabled for non-rotational storage. Skip the
+	 * rbtree maintenance entirely.
+	 */
+	if (blk_queue_nonrot(cfqd->queue))
+		return;
+
 	if (cfqq->p_root) {
 		rb_erase(&cfqq->p_node, cfqq->p_root);
 		cfqq->p_root = NULL;
@@ -2514,6 +2522,7 @@ static void cfq_add_rq_rb(struct request *rq)
 	BUG_ON(!cfqq->next_rq);
 }
 
+#if 0 /* Dead code: Front merges disabled for flash storage */
 static void cfq_reposition_rq_rb(struct cfq_queue *cfqq, struct request *rq)
 {
 	elv_rb_del(&cfqq->sort_list, rq);
@@ -2523,24 +2532,7 @@ static void cfq_reposition_rq_rb(struct cfq_queue *cfqq, struct request *rq)
 	cfqg_stats_update_io_add(RQ_CFQG(rq), cfqq->cfqd->serving_group,
 				 rq->cmd_flags);
 }
-
-static struct request *
-cfq_find_rq_fmerge(struct cfq_data *cfqd, struct bio *bio)
-{
-	struct task_struct *tsk = current;
-	struct cfq_io_cq *cic;
-	struct cfq_queue *cfqq;
-
-	cic = cfq_cic_lookup(cfqd, tsk->io_context);
-	if (!cic)
-		return NULL;
-
-	cfqq = cic_to_cfqq(cic, op_is_sync(bio->bi_opf));
-	if (cfqq)
-		return elv_rb_find(&cfqq->sort_list, bio_end_sector(bio));
-
-	return NULL;
-}
+#endif
 
 static void cfq_activate_request(struct request_queue *q, struct request *rq)
 {
@@ -2584,26 +2576,17 @@ static void cfq_remove_request(struct request *rq)
 static enum elv_merge cfq_merge(struct request_queue *q, struct request **req,
 		     struct bio *bio)
 {
-	struct cfq_data *cfqd = q->elevator->elevator_data;
-	struct request *__rq;
-
-	__rq = cfq_find_rq_fmerge(cfqd, bio);
-	if (__rq && elv_bio_merge_ok(__rq, bio)) {
-		*req = __rq;
-		return ELEVATOR_FRONT_MERGE;
-	}
-
+	/*
+	 * Front merges are disabled for UFS/flash workloads to avoid
+	 * expensive rbtree merge lookups.
+	 */
 	return ELEVATOR_NO_MERGE;
 }
 
 static void cfq_merged_request(struct request_queue *q, struct request *req,
 			       enum elv_merge type)
 {
-	if (type == ELEVATOR_FRONT_MERGE) {
-		struct cfq_queue *cfqq = RQ_CFQQ(req);
-
-		cfq_reposition_rq_rb(cfqq, req);
-	}
+	/* No-op: front merges are disabled in cfq_merge(). */
 }
 
 static void cfq_bio_merged(struct request_queue *q, struct request *req,
@@ -2893,6 +2876,11 @@ static struct cfq_queue *cfq_close_cooperator(struct cfq_data *cfqd,
 					      struct cfq_queue *cur_cfqq)
 {
 	struct cfq_queue *cfqq;
+
+	/* Close cooperators are an HDD seek-avoidance concept.
+	 * On flash, all sectors have equal access time. */
+	if (blk_queue_nonrot(cfqd->queue))
+		return NULL;
 
 	if (cfq_class_idle(cur_cfqq))
 		return NULL;
@@ -3951,6 +3939,10 @@ static void
 cfq_update_io_thinktime(struct cfq_data *cfqd, struct cfq_queue *cfqq,
 			struct cfq_io_cq *cic)
 {
+	/* Think-time math is dead code when slice_idle and group_idle are 0 */
+	if (blk_queue_nonrot(cfqd->queue))
+		return;
+
 	if (cfq_cfqq_sync(cfqq)) {
 		__cfq_update_io_thinktime(&cic->ttime, cfqd->cfq_slice_idle);
 		__cfq_update_io_thinktime(&cfqq->service_tree->ttime,
@@ -3967,6 +3959,11 @@ cfq_update_io_seektime(struct cfq_data *cfqd, struct cfq_queue *cfqq,
 {
 	sector_t sdist = 0;
 	sector_t n_sec = blk_rq_sectors(rq);
+
+	/* Seek tracking is meaningless on non-rotational storage */
+	if (blk_queue_nonrot(cfqd->queue))
+		return;
+
 	if (cfqq->last_request_pos) {
 		if (cfqq->last_request_pos < blk_rq_pos(rq))
 			sdist = blk_rq_pos(rq) - cfqq->last_request_pos;
@@ -4745,8 +4742,10 @@ static void cfq_registered_queue(struct request_queue *q)
 	/*
 	 * Default to IOPS mode with no idling for SSDs
 	 */
-	if (blk_queue_nonrot(q))
+	if (blk_queue_nonrot(q)) {
 		cfqd->cfq_slice_idle = 0;
+		cfqd->hw_tag = 1;
+	}
 	wbt_disable_default(q);
 }
 

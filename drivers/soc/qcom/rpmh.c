@@ -234,8 +234,7 @@ static int __rpmh_write(const struct device *dev, enum rpmh_state state,
 	rpm_msg->msg.state = state;
 
 	if (state == RPMH_ACTIVE_ONLY_STATE) {
-		if (!oops_in_progress)
-			WARN_ON(irqs_disabled());
+		WARN_ON(irqs_disabled());
 		ret = rpmh_rsc_send_data(ctrlr_to_drv(ctrlr), &rpm_msg->msg);
 	} else {
 		/* Clean up our call by spoofing tx_done */
@@ -333,11 +332,6 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 	rpm_msg.msg.num_cmds = n;
 
 	ret = __rpmh_write(dev, state, &rpm_msg);
-	if (!oops_in_progress) {
-		if (ret)
-			return ret;
-	}
-
 	if (ret)
 		return ret;
 	if (!oops_in_progress) {
@@ -482,13 +476,15 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 		if (!oops_in_progress) {
 			time_left = wait_for_completion_timeout(&compls[i], time_left);
 			if (!time_left) {
-				/*
-				 * Better hope they never finish because they'll signal
-				 * the completion that we're going to free once
-				 * we've returned from this function.
+				/* The hardware may still signal these completions
+				 * later. Leak 'ptr' (do not kfree below) so that a
+				 * late rpmh_tx_done()->complete() writes to valid
+				 * memory; an early free would corrupt the slab.
 				 */
-				rpmh_rsc_debug(ctrlr_to_drv(ctrlr),compls);
-				BUG_ON(1);
+				pr_err("RPMh batch timeout on completion %d; keeping storage\n",
+				       i);
+				rpmh_rsc_debug(ctrlr_to_drv(ctrlr), compls);
+				return -ETIMEDOUT;
 			}
 		} else
 			mdelay(100);

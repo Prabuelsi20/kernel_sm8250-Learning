@@ -694,7 +694,10 @@ KBUILD_AFLAGS   += -O3 -march=armv8.2-a+lse+crypto+dotprod -mtune=cortex-a55
 # Machine Learning Optimization
 KBUILD_CFLAGS   += -mllvm -regalloc-enable-advisor=release
 KBUILD_LDFLAGS  += -mllvm -regalloc-enable-advisor=release
+KBUILD_CFLAGS   += -mllvm -enable-ml-inliner=release
 KBUILD_LDFLAGS  += -mllvm -enable-ml-inliner=release
+KBUILD_CFLAGS   += -mllvm -ml-inliner-model-selector=arm64-mixed
+KBUILD_LDFLAGS  += -mllvm -ml-inliner-model-selector=arm64-mixed
 KBUILD_CFLAGS 	+= -mllvm -inline-threshold=500
 KBUILD_CFLAGS 	+= -mllvm -unroll-threshold=500
 else
@@ -972,7 +975,7 @@ CC_FLAGS_LTO	+= -fvisibility=hidden
 CC_FLAGS_LTO	+= -fsplit-machine-functions
 
 # Limit inlining across translation units to reduce binary size
-KBUILD_LDFLAGS += -mllvm -import-instr-limit=5
+KBUILD_LDFLAGS += -mllvm -import-instr-limit=10
 
 # Check for frame size exceeding threshold during prolog/epilog insertion.
 ifneq ($(CONFIG_FRAME_WARN),0)

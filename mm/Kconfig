@@ -505,6 +505,20 @@ config FRONTSWAP
 
 	  If unsure, say Y to enable frontswap.
 
+config RW_SWAPPINESS
+	bool "Allow users to modify vm.swappiness at runtime"
+	depends on SWAP
+	default n
+	help
+	  This option sets the sysctl parameter vm.swappiness to read-write (0644).
+	  This allows the root user to dynamically change how aggressively
+	  the kernel swaps memory pages.
+
+	  If you say N here, vm.swappiness will be locked to read-only (0444)
+	  to prevent user-space modifications.
+
+	  If unsure, say "n".
+
 config CMA
 	bool "Contiguous Memory Allocator"
 	depends on HAVE_MEMBLOCK && MMU
@@ -842,3 +856,14 @@ config FORCE_ALLOC_FROM_DMA_ZONE
 config VMSTAT_INTERVAL
 	int "Default interval in seconds to update vmstat"
 	default 20
+
+config MEMFD_ASHMEM_SHIM
+	bool "Memfd ashmem ioctl compatibility support"
+	depends on MEMFD_CREATE
+	help
+	  This provides compatibility support for ashmem ioctl commands against
+	  memfd file descriptors. This is useful for compatibility on Android
+	  for older applications that may use ashmem's ioctl commands on the
+	  now memfds passed to them.
+
+	  Unless you are running Android, say N.

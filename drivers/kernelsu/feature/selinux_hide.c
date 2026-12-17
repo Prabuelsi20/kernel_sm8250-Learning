@@ -53,31 +53,73 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!name)
 		return 0;
 
-	if (!!strcmp(name, "current"))
+	constexpr char c[] = "current";
+	if (!!memcmp_inline(name, c, sizeof(c)))
 		return 0;
 
 	char *str = (char *)value;
-
-	if (!str)
+	if (!str || !str[0])
 		return 0;
 
-	// two cachelines
-	char buf[128] = { 0 };
-	size_t len = (size < 127) ? size : 127;
-
-	memcpy(buf, str, len);
-
-	if (!ksu_should_destroy_context(buf))
+	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
 	
-	pr_info("selinux_hide: setprocattr: destroy: %s\n", buf);
-	str[1] = '1';
+	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
+	replace_after_second_colon((char *)str, size);
+	return 0;
+}
 
+static __always_inline int ksu_hide_setxattr_inline(const char *name, void *value, size_t size)
+{
+	if (unlikely(!ksu_selinux_hide_enabled))
+		return 0;
+
+	// only hook when seccomp is enabled
+	if (!ksu_is_seccomp_enabled())
+		return 0;
+
+	// only appuid
+	if (current_uid().val < 10000)
+		return 0;
+
+	if (!size)
+		return 0;
+
+	if (!name)
+		return 0;
+
+//	pr_info("%s: name: %s value: %s sz: %u \n", __func__, name, (char *)value, size);
+	constexpr char c[] = "security.selinux";
+	if (!!memcmp_inline(name, c, sizeof(c)))
+		return 0;
+
+	char *str = (char *)value;
+	if (!str || !str[0])
+		return 0;
+
+	if (!ksu_should_destroy_context(str, size, true))
+		return 0;
+
+ // this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
+	for (int i = 0; i < 16; i++) {
+		struct audit_buffer *ab = audit_log_start(audit_context(), GFP_ATOMIC, AUDIT_SELINUX_ERR);
+		if (!i) {
+			audit_log_format(ab, "op=setxattr invalid_context=");
+			audit_log_n_untrustedstring(ab, str, size);
+		} else
+			audit_log_format(ab, "");
+		audit_log_end(ab);
+	}
+#endif
+	// destroy
+	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
+	replace_after_second_colon((char *)str, size);
 	return 0;
 }
 
 // selinux_transaction_write hijack
-static ssize_t (*selinux_transaction_write_fn)(struct file *file, const char __user *buf, size_t size, loff_t *pos) __read_mostly = NULL;
+static ssize_t (*selinux_transaction_write_fn)(struct file *file, const char __user *buf, size_t size, loff_t *pos) __read_mostly = nullptr;
 static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
@@ -96,15 +138,26 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 		goto skip_destroy;
 
 	// two cachelines
-	char kbuf[128] = { 0 };
-	size_t len = (size < 127) ? size : 127;
+	char kbuf[128];
+	size_t len = (size < 128) ? size : 127;
 
-	if (copy_from_user_retry(kbuf, buf, len))
+	__builtin_prefetch(buf);
+	if (!!copy_from_user(kbuf, buf, len))
 		goto skip_destroy;
 
-	if (ksu_should_destroy_context(kbuf)) {
+	kbuf[len] = 0;
+	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
+		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		simple_transaction_get(file, nullptr, size);
+		do_useless_alloc(size);
+		return -EINVAL;
+	}
+
+	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
 		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		replace_after_second_colon(kbuf, len); // revisit me!
 		buf = (const char __user *)current->mm->start_stack;
+		!!copy_to_user(buf, kbuf, size);
 	}
 
 	ssize_t ret = selinux_transaction_write_fn(file, buf, size, pos);
@@ -123,8 +176,14 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (sscanf(ar->data, "%x %x %x %x %u %x", &avd_allowed, &ff, &avd_auditallow, &avd_auditdeny, &avd_seqno, &avd_flags) != 6)
 		return ret;
 
-	avd_seqno = 1;
-	scnprintf(ar->data, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd_allowed, ff, avd_auditallow, avd_auditdeny, avd_seqno, avd_flags);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("ar->data: before: %s \n", ar->data);
+
+	avd_seqno = 1; // simple_transaction_set()
+	ar->size = scnprintf(ar->data, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd_allowed, ff, avd_auditallow, avd_auditdeny, avd_seqno, avd_flags);
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("ar->data: after: %s \n", ar->data);
 
 	return ret;
 
@@ -161,7 +220,7 @@ static void ksu_init_hook_transaction_ops_write()
 	pr_info("selinux_hide: found transaction_ops->write at 0x%lx \n", (uintptr_t)fops->write);
 	selinux_transaction_write_fn = fops->write;
 
-	int ret = ksu_write_to_readonly_slot((uintptr_t)&fops->write, (uintptr_t)ksu_selinux_transaction_write);
+	int ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_selinux_transaction_write);
 	pr_info("selinux_hide: transaction_ops->write hijack ret: %d\n", ret);
 
 bail_out:
@@ -176,7 +235,7 @@ extern struct selinux_state selinux_state;
 #define ksu_selinux_kernel_status_page() selinux_kernel_status_page()
 #endif
 
-static struct page *ksu_fake_status_page __read_mostly = NULL;
+static struct page *ksu_fake_status_page __read_mostly = nullptr;
 static int ksu_prepare_fake_status_page()
 {
 	struct page *real_page = ksu_selinux_kernel_status_page();
@@ -211,7 +270,7 @@ static int ksu_prepare_fake_status_page()
 	return 0;
 }
 
-static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = NULL;
+static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = nullptr;
 static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
@@ -223,9 +282,9 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 	if (current_uid().val < 10000)
 		goto orig_page;
 
-	// won't happen! we check this on hook init!
-	// if (unlikely(!ksu_fake_status_page))
-	//	goto orig_page;
+	assume(!!ksu_fake_status_page);
+	if (unlikely(!ksu_fake_status_page))
+		goto orig_page;
 
 	filp->private_data = ksu_fake_status_page;
 
@@ -266,7 +325,7 @@ static void ksu_init_hook_sel_handle_status_ops_open()
 
 	sel_open_handle_status_fn = fops->open;
 
-	int ret = ksu_write_to_readonly_slot((uintptr_t)&fops->open, (uintptr_t)ksu_sel_open_handle_status);
+	int ret = patch_ro_slot((uintptr_t)&fops->open, (uintptr_t)ksu_sel_open_handle_status);
 	pr_info("selinux_hide: sel_handle_status_ops->open hijack ret: %d\n", ret);
 
 bail_out:
@@ -278,18 +337,9 @@ static int ksu_selinux_hide_init_thread(void *data)
 {
 	set_user_nice(current, 19); // low prio
 
-wait_start:
-	// in input hook got turned off means we have ksud!
-	if (!*(volatile bool *)&ksu_input_hook)
-		goto init_hooks;
+	if (*(volatile bool *)&ksu_vfs_read_hook)
+		msleep(1000);
 
-	msleep(5000);
-
-	goto wait_start;
-
-init_hooks:
-	;
-	// apply_kernelsu_rules_fn
 	const char *ksu_domain_args[] = { KERNEL_SU_DOMAIN, NULL };
 	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_domain_args);
 
@@ -316,8 +366,12 @@ try_again:
 	goto try_again;
 
 page_ok:
+#if defined(KSU_HAS_ARM64_SELINUX_HIDE)
+	init_arm64_selinux_hide();
+#else
 	ksu_init_hook_sel_handle_status_ops_open();
 	ksu_init_hook_transaction_ops_write();
+#endif
 
 	// selinux_setprocattr hook init is on lsm.
 	
@@ -360,6 +414,8 @@ static const struct ksu_feature_handler selinux_hide_handler = {
 
 void __init ksu_selinux_hide_init()
 {
+	ksu_selinux_hide_alloc_hazptr_slot();
+
 	// we init this on a kthread
 	kthread_run(ksu_selinux_hide_init_thread, NULL, "kthread");
 

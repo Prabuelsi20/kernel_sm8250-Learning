@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010-2019, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/devfreq_cooling.h>
 #include <linux/slab.h>
-#include <linux/msm_kgsl.h>
 
 #include "kgsl_device.h"
 #include "kgsl_pwrscale.h"
@@ -664,20 +662,12 @@ static int opp_notify(struct notifier_block *nb,
 			min_level = level;
 	}
 
+	pwr->thermal_pwrlevel = max_level;
 	pwr->thermal_pwrlevel_floor = min_level;
 
+	/* Update the current level using the new limit */
+	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
 	mutex_unlock(&device->mutex);
-
-	if (kgsl_pwr_limits_set_freq(pwr->cooling_pwr_limit,
-			pwr->pwrlevels[max_level].gpu_freq)) {
-		dev_err(device->dev,
-				"Failed to set cooling thermal limit via limits fw\n");
-		mutex_lock(&device->mutex);
-		pwr->thermal_pwrlevel = max_level;
-		/* Update the current level using the new limit */
-		kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-		mutex_unlock(&device->mutex);
-	}
 
 	return 0;
 }
@@ -735,6 +725,10 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 	/* link storage array to the devfreq profile pointer */
 	profile->freq_table = pwrscale->freq_table;
 
+	/* if there is only 1 freq, no point in running a governor */
+	if (profile->max_state == 1)
+		governor = "performance";
+
 	/* initialize msm-adreno-tz governor specific data here */
 	data = gpu_profile->private_data;
 
@@ -749,20 +743,27 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 			pwrscale->ctxt_aware_busy_penalty;
 	}
 
-	if (of_property_read_bool(device->pdev->dev.of_node,
-			"qcom,enable-midframe-timer")) {
-		kgsl_midframe = kzalloc(
-				sizeof(struct kgsl_midframe_info), GFP_KERNEL);
-		if (kgsl_midframe) {
-			hrtimer_init(&kgsl_midframe->timer,
-					CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-			kgsl_midframe->timer.function =
-					kgsl_pwrscale_midframe_timer;
-			kgsl_midframe->device = device;
-		} else
-			dev_err(device->dev,
-				     "Failed to enable-midframe-timer feature\n");
-	}
+	/*
+	 * Always enable the midframe timer rather than keying off
+	 * qcom,enable-midframe-timer, which kona does not set. With
+	 * kgsl_midframe NULL, kgsl_pwrscale_midframe_timer_restart() is a no-op
+	 * and the governor is driven purely by drawobj retire notifications, so
+	 * a single long frame - a scene transition, a shader stall - produces no
+	 * retires and gets no DCVS evaluation at all for its whole duration. The
+	 * hrtimer guarantees a kgsl_pwrscale_update() every
+	 * KGSL_GOVERNOR_CALL_INTERVAL while the device is ACTIVE. It only lets
+	 * DCVS observe load sooner; it does not force a power level.
+	 */
+	kgsl_midframe = kzalloc(sizeof(struct kgsl_midframe_info), GFP_KERNEL);
+	if (kgsl_midframe) {
+		hrtimer_init(&kgsl_midframe->timer,
+				CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+		kgsl_midframe->timer.function =
+				kgsl_pwrscale_midframe_timer;
+		kgsl_midframe->device = device;
+	} else
+		dev_err(device->dev,
+			     "Failed to enable-midframe-timer feature\n");
 
 	/*
 	 * If there is a separate GX power rail, allow

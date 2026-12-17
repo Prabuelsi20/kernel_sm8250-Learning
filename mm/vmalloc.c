@@ -1262,6 +1262,7 @@ void set_iounmap_nonlazy(void)
 static bool __purge_vmap_area_lazy(unsigned long start, unsigned long end)
 {
 	unsigned long resched_threshold;
+	unsigned long nr_purged_pages = 0;
 	struct llist_node *valist;
 	struct vmap_area *va;
 	struct vmap_area *n_va;
@@ -1304,11 +1305,14 @@ static bool __purge_vmap_area_lazy(unsigned long start, unsigned long end)
 		merge_or_add_vmap_area(va,
 			&free_vmap_area_root, &free_vmap_area_list);
 
-		atomic_long_sub(nr, &vmap_lazy_nr);
+		nr_purged_pages += nr;
 
-		if (atomic_long_read(&vmap_lazy_nr) < resched_threshold)
+		if (atomic_long_read(&vmap_lazy_nr) - nr_purged_pages < resched_threshold)
 			cond_resched_lock(&free_vmap_area_lock);
 	}
+
+	atomic_long_sub(nr_purged_pages, &vmap_lazy_nr);
+
 	spin_unlock(&free_vmap_area_lock);
 	return true;
 }
@@ -3567,6 +3571,19 @@ void pcpu_free_vm_areas(struct vm_struct **vms, int nr_vms)
 	kfree(vms);
 }
 #endif	/* CONFIG_SMP */
+
+bool vmalloc_dump_obj(void *object)
+{
+	struct vm_struct *vm;
+	void *objp = (void *)PAGE_ALIGN((unsigned long)object);
+
+	vm = find_vm_area(objp);
+	if (!vm)
+		return false;
+	pr_cont(" %u-page vmalloc region starting at %#lx allocated at %pS\n",
+		vm->nr_pages, (unsigned long)vm->addr, vm->caller);
+	return true;
+}
 
 #ifdef CONFIG_PROC_FS
 static void *s_start(struct seq_file *m, loff_t *pos)

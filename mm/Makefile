@@ -45,7 +45,7 @@ obj-y			:= filemap.o mempool.o oom_kill.o fadvise.o \
 			   interval_tree.o list_lru.o workingset.o \
 			   $(mmu-y) showmem.o vmpressure.o
 
-obj-$(DEBUG_KERNEL)	+= debug.o
+obj-$(CONFIG_DEBUG_KERNEL)	+= debug.o
 
 obj-y += init-mm.o
 
@@ -111,5 +111,6 @@ obj-$(CONFIG_HARDENED_USERCOPY) += usercopy.o
 obj-$(CONFIG_PERCPU_STATS) += percpu-stats.o
 obj-$(CONFIG_HMM) += hmm.o
 obj-$(CONFIG_MEMFD_CREATE) += memfd.o
+obj-$(CONFIG_MEMFD_ASHMEM_SHIM) += memfd-ashmem-shim.o
 
 CFLAGS_kmemleak.o += -DCONFIG_DEBUG_FS

@@ -1200,12 +1200,6 @@ int gsi_register_device(struct gsi_per_props *props, unsigned long *dev_hdl)
 			"succeeded to register isr for %u\n",
 			props->irq);
 
-		res = enable_irq_wake(props->irq);
-		if (res)
-			GSIERR("failed to enable wake irq %u\n", props->irq);
-		else
-			GSIERR("GSI irq is wake enabled %u\n", props->irq);
-
 	} else {
 		GSIERR("do not support interrupt type %u\n", props->intr);
 		return -GSI_STATUS_UNSUPPORTED_OP;
@@ -4483,7 +4477,6 @@ EXPORT_SYMBOL(gsi_wdi3_write_evt_ring_db);
 
 void gsi_wdi3_dump_register(unsigned long chan_hdl)
 {
-#if 0
 	uint32_t val;
 
 	if (!gsi_ctx) {
@@ -4551,7 +4544,6 @@ void gsi_wdi3_dump_register(unsigned long chan_hdl)
 		GSI_EE_n_GSI_CH_k_SCRATCH_3_OFFS(chan_hdl,
 			gsi_ctx->per.ee));
 	GSIDBG("GSI_EE_n_GSI_CH_k_SCRATCH_3_OFFS 0x%x\n", val);
-#endif
 }
 EXPORT_SYMBOL(gsi_wdi3_dump_register);
 

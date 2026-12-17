@@ -1,6 +1,26 @@
 #ifdef CONFIG_SMP
 #include "sched-pelt.h"
 
+/*
+ * PELT fast-ramp ("multiplier") toggle.
+ *
+ * When enabled (and EAS is active), skip PELT decay for the currently
+ * running entity so utilization ramps up much faster.  On some hardware
+ * this draws noticeably more power/heat, so it is off by default and
+ * toggled at runtime via the "sched_pelt_multiplier" sysctl.
+ */
+DECLARE_STATIC_KEY_FALSE(sched_pelt_multiplier);
+
+#define sched_pelt_multiplier_enabled() \
+	static_branch_unlikely(&sched_pelt_multiplier)
+
+/*
+ * Pelt uses apprixmate 'us' as ns/1024; and then uses time segments of 1024
+ * 'us'. As a result each segment is in fact '1<<20' ns.
+ */
+#define PELT_SEGMENT_NS		(1<<20)
+#define PELT_SEGMENT_MASK	(PELT_SEGMENT_NS-1)
+
 int __update_load_avg_blocked_se(u64 now, struct sched_entity *se);
 int __update_load_avg_se(u64 now, struct cfs_rq *cfs_rq, struct sched_entity *se);
 int __update_load_avg_cfs_rq(u64 now, struct cfs_rq *cfs_rq);
