@@ -8,6 +8,7 @@
 #include <linux/of.h>
 #include <linux/scatterlist.h>
 #include <linux/swap.h>
+#include <linux/fd_attributes.h>
 
 #include "kgsl_device.h"
 #include "kgsl_pool.h"
@@ -41,7 +42,6 @@ struct kgsl_page_pool {
 static struct kgsl_page_pool kgsl_pools[KGSL_MAX_POOLS];
 static int kgsl_num_pools;
 static int kgsl_pool_max_pages;
-
 
 /* Returns KGSL pool corresponding to input page order*/
 static struct kgsl_page_pool *
@@ -336,8 +336,8 @@ int kgsl_pool_alloc_page(int *page_size, struct page **pages,
 	}
 
 done:
-	kgsl_zero_page(page, order, dev);
-	
+	if (!READ_ONCE(fd_data.kgsl_skip_zeroing))
+		kgsl_zero_page(page, order, dev);
 	for (j = 0; j < (*page_size >> PAGE_SHIFT); j++) {
 		p = nth_page(page, j);
 		pages[pcount] = p;
