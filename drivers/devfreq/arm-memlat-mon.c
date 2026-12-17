@@ -612,12 +612,15 @@ static struct device_node *parse_child_nodes(struct device *dev)
 }
 
 #define DEFAULT_UPDATE_MS 100
+#define MIN_UPDATE_MS 10
+#define MAX_UPDATE_MS 500
 static int memlat_cpu_grp_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct memlat_cpu_grp *cpu_grp;
 	int ret = 0;
 	unsigned int event_id, num_cpus, num_mons;
+	unsigned int update_ms = DEFAULT_UPDATE_MS;
 
 	cpu_grp = devm_kzalloc(dev, sizeof(*cpu_grp), GFP_KERNEL);
 	if (!cpu_grp)
@@ -626,6 +629,21 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	if (get_mask_from_dev_handle(pdev, &cpu_grp->cpus)) {
 		dev_err(dev, "No CPUs specified.\n");
 		return -ENODEV;
+	}
+
+	if (of_find_property(dev->of_node, "qcom,update-interval-ms", NULL)) {
+		ret = of_property_read_u32(dev->of_node,
+					   "qcom,update-interval-ms",
+					   &update_ms);
+		if (ret) {
+			dev_err(dev, "Failed to read update interval: %d\n", ret);
+			return ret;
+		}
+	}
+
+	if (update_ms < MIN_UPDATE_MS || update_ms > MAX_UPDATE_MS) {
+		dev_err(dev, "Invalid update interval %u ms\n", update_ms);
+		return -EINVAL;
 	}
 
 	num_mons = of_get_available_child_count(dev->of_node);
@@ -678,7 +696,7 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	cpu_grp->timer.function = memlat_hrtimer_handler;
 	init_waitqueue_head(&cpu_grp->waitq);
 	atomic_set(&cpu_grp->kick, 0);
-	cpu_grp->update_ms = DEFAULT_UPDATE_MS;
+	cpu_grp->update_ms = update_ms;
 
 	dev_set_drvdata(dev, cpu_grp);
 

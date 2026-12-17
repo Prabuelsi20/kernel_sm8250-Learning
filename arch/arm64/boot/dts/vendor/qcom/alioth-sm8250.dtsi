@@ -6,6 +6,14 @@ this file is for attribution only of alioth
 #include "xiaomi-sm8250-common.dtsi"
 #include "alioth-audio-overlay.dtsi"
 
+&cpu0_memlat_cpugrp {
+	qcom,update-interval-ms = <50>;
+};
+
+&cpu4_memlat_cpugrp {
+	qcom,update-interval-ms = <50>;
+};
+
 &firmware {
 	android {
 		compatible = "android,firmware";

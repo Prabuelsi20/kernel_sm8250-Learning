@@ -16,6 +16,11 @@ Required properties:
 				cluster. Must be a superset of cpulists
 				described in second level nodes.
 
+Optional properties:
+- qcom,update-interval-ms:	Initial sampling interval in milliseconds.
+				Must be between 10 and 500. Defaults to 100;
+				the devfreq polling interval may override it.
+
 [Second Level Nodes]
 Required properties:
 - compatible:			Must be "qcom,arm-memlat-mon" or
