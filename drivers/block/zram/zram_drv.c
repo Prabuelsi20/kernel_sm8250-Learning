@@ -45,6 +45,7 @@ static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
 
 #ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
 #define ZRAM_MIN_DISKSIZE	(6ULL << 30)
+static bool initial_boot_override_done = false;
 #endif
 
 #define ZRAM_MAX_ALGO_NAME_SZ	128
@@ -2416,18 +2417,13 @@ static ssize_t disksize_store(struct device *dev,
 	struct zram *zram = dev_to_zram(dev);
 	int err;
 	u32 prio;
+#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
+	bool initial_boot_override = false;
+#endif
 
 	disksize = memparse(buf, NULL);
 	if (!disksize)
 		return -EINVAL;
-
-#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
-	if (disksize < ZRAM_MIN_DISKSIZE) {
-		pr_info("Increasing requested disksize from %llu to %llu bytes\n",
-			disksize, (u64)ZRAM_MIN_DISKSIZE);
-		disksize = ZRAM_MIN_DISKSIZE;
-	}
-#endif
 
 	down_write(&zram->init_lock);
 	if (init_done(zram)) {
@@ -2435,6 +2431,17 @@ static ssize_t disksize_store(struct device *dev,
 		err = -EBUSY;
 		goto out_unlock;
 	}
+
+#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
+	if (zram->disk->first_minor == 0 && !initial_boot_override_done) {
+		initial_boot_override = true;
+		if (disksize < ZRAM_MIN_DISKSIZE) {
+			pr_info("Increasing initial requested disksize from %llu to %llu bytes\n",
+				disksize, (u64)ZRAM_MIN_DISKSIZE);
+			disksize = ZRAM_MIN_DISKSIZE;
+		}
+	}
+#endif
 
 	disksize = PAGE_ALIGN(disksize);
 	if (!zram_meta_alloc(zram, disksize)) {
@@ -2461,6 +2468,11 @@ static ssize_t disksize_store(struct device *dev,
 	}
 	zram->disksize = disksize;
 	set_capacity(zram->disk, zram->disksize >> SECTOR_SHIFT);
+
+#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
+	if (initial_boot_override)
+		initial_boot_override_done = true;
+#endif
 
 	revalidate_disk(zram->disk);
 	up_write(&zram->init_lock);
