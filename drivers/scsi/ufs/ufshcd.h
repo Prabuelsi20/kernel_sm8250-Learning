@@ -38,6 +38,10 @@
 #ifndef _UFSHCD_H
 #define _UFSHCD_H
 
+#ifdef CONFIG_UFSFEATURE
+struct ufsf_feature;
+#endif
+
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/hrtimer.h>
@@ -257,6 +261,9 @@ struct ufshcd_lrb {
 #endif /* CONFIG_SCSI_UFS_CRYPTO */
 
 	bool req_abort_skip;
+#ifdef CONFIG_UFSHPB
+	int hpb_ctx_id;
+#endif
 };
 
 /**
@@ -843,6 +850,9 @@ struct ufs_hba {
 
 	struct Scsi_Host *host;
 	struct device *dev;
+#ifdef CONFIG_UFSFEATURE
+	struct ufsf_feature *ufsf;
+#endif
 	/*
 	 * This field is to keep a reference to "scsi_device" corresponding to
 	 * "UFS device" W-LU.
@@ -1447,6 +1457,12 @@ u32 ufshcd_get_local_unipro_ver(struct ufs_hba *hba);
 
 void ufshcd_scsi_block_requests(struct ufs_hba *hba);
 void ufshcd_scsi_unblock_requests(struct ufs_hba *hba);
+#ifdef CONFIG_UFSFEATURE
+int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
+			enum dev_cmd_type cmd_type, int timeout);
+void ufshcd_hold_all(struct ufs_hba *hba);
+void ufshcd_release_all(struct ufs_hba *hba);
+#endif
 
 /* Wrapper functions for safely calling variant operations */
 static inline const char *ufshcd_get_var_name(struct ufs_hba *hba)

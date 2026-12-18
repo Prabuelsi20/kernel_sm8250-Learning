@@ -45,6 +45,9 @@
 #include <linux/bitfield.h>
 #include <linux/blkdev.h>
 #include <linux/suspend.h>
+#ifdef CONFIG_UFSFEATURE
+#include "ufsfeature.h"
+#endif
 #include "ufshcd.h"
 #include "ufs_quirks.h"
 #include "unipro.h"
@@ -484,8 +487,13 @@ static int ufshcd_disable_clocks(struct ufs_hba *hba,
 				 bool is_gating_context);
 static int ufshcd_disable_clocks_keep_link_active(struct ufs_hba *hba,
 					      bool is_gating_context);
+#ifdef CONFIG_UFSFEATURE
+void ufshcd_hold_all(struct ufs_hba *hba);
+void ufshcd_release_all(struct ufs_hba *hba);
+#else
 static void ufshcd_hold_all(struct ufs_hba *hba);
 static void ufshcd_release_all(struct ufs_hba *hba);
+#endif
 static int ufshcd_set_vccq_rail_unused(struct ufs_hba *hba, bool unused);
 static inline void ufshcd_add_delay_before_dme_cmd(struct ufs_hba *hba);
 static inline void ufshcd_save_tstamp_of_last_dme_cmd(struct ufs_hba *hba);
@@ -493,8 +501,6 @@ static int ufshcd_host_reset_and_restore(struct ufs_hba *hba);
 static void ufshcd_resume_clkscaling(struct ufs_hba *hba);
 static void ufshcd_suspend_clkscaling(struct ufs_hba *hba);
 static void __ufshcd_suspend_clkscaling(struct ufs_hba *hba);
-static void ufshcd_hold_all(struct ufs_hba *hba);
-static void ufshcd_release_all(struct ufs_hba *hba);
 static void ufshcd_hba_vreg_set_lpm(struct ufs_hba *hba);
 static void ufshcd_hba_vreg_set_hpm(struct ufs_hba *hba);
 static int ufshcd_devfreq_target(struct device *dev,
@@ -3066,13 +3072,21 @@ static void ufshcd_exit_hibern8_on_idle(struct ufs_hba *hba)
 	device_remove_file(hba->dev, &hba->hibern8_on_idle.enable_attr);
 }
 
+#ifdef CONFIG_UFSFEATURE
+void ufshcd_hold_all(struct ufs_hba *hba)
+#else
 static void ufshcd_hold_all(struct ufs_hba *hba)
+#endif
 {
 	ufshcd_hold(hba, false);
 	ufshcd_hibern8_hold(hba, false);
 }
 
+#ifdef CONFIG_UFSFEATURE
+void ufshcd_release_all(struct ufs_hba *hba)
+#else
 static void ufshcd_release_all(struct ufs_hba *hba)
+#endif
 {
 	ufshcd_hibern8_release(hba, false);
 	ufshcd_release(hba, false);
@@ -3668,6 +3682,11 @@ static int ufshcd_comp_scsi_upiu(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
 		lrbp->command_type = UTP_CMD_TYPE_UFS_STORAGE;
 
 	if (likely(lrbp->cmd)) {
+#ifdef CONFIG_UFSHPB
+		lrbp->hpb_ctx_id = MAX_HPB_CONTEXT_ID;
+		ufsf_hpb_change_lun(hba->ufsf, lrbp);
+		ufsf_hpb_prep_fn(hba->ufsf, lrbp);
+#endif
 		ret = ufshcd_prepare_req_desc_hdr(hba, lrbp,
 				&upiu_flags, lrbp->cmd->sc_data_direction);
 		ufshcd_prepare_utp_scsi_cmd_upiu(lrbp, upiu_flags);
@@ -4188,7 +4207,11 @@ static inline void ufshcd_put_dev_cmd_tag(struct ufs_hba *hba, int tag)
  * NOTE: Since there is only one available tag for device management commands,
  * it is expected you hold the hba->dev_cmd.lock mutex.
  */
+#ifdef CONFIG_UFSFEATURE
+int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
+#else
 static int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
+#endif
 		enum dev_cmd_type cmd_type, int timeout)
 {
 	struct ufshcd_lrb *lrbp;
@@ -6370,6 +6393,14 @@ static int ufshcd_slave_configure(struct scsi_device *sdev)
 		scsi_set_cmd_timeout_override(sdev, hba->scsi_cmd_timeout * HZ);
 	}
 
+#ifdef CONFIG_UFSHPB
+	if (ufsf_is_valid_lun(sdev->lun)) {
+		if (!hba->ufsf->sdev_ufs_lu[sdev->lun])
+			hba->ufsf->slave_conf_cnt++;
+		hba->ufsf->sdev_ufs_lu[sdev->lun] = sdev;
+	}
+#endif
+
 	sdev->autosuspend_delay = UFSHCD_AUTO_SUSPEND_DELAY_MS;
 	sdev->use_rpm_auto = 1;
 
@@ -6388,6 +6419,14 @@ static void ufshcd_slave_destroy(struct scsi_device *sdev)
 	struct request_queue *q = sdev->request_queue;
 
 	hba = shost_priv(sdev->host);
+#ifdef CONFIG_UFSHPB
+	if (ufsf_is_valid_lun(sdev->lun) &&
+	    hba->ufsf->sdev_ufs_lu[sdev->lun] == sdev) {
+		hba->ufsf->sdev_ufs_lu[sdev->lun] = NULL;
+		if (hba->ufsf->slave_conf_cnt > 0)
+			hba->ufsf->slave_conf_cnt--;
+	}
+#endif
 	/* Drop the reference as it won't be needed anymore */
 	if (ufshcd_scsi_to_upiu_lun(sdev->lun) == UFS_UPIU_UFS_DEVICE_WLUN) {
 		unsigned long flags;
@@ -6534,6 +6573,10 @@ ufshcd_transfer_rsp_status(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
 							&hba->eeh_work))
 					pm_runtime_get_noresume(hba->dev);
 			}
+#ifdef CONFIG_UFSHPB
+			if (scsi_status == SAM_STAT_GOOD)
+				ufsf_hpb_noti_rb(hba->ufsf, lrbp);
+#endif
 			break;
 		case UPIU_TRANSACTION_REJECT_UPIU:
 			/* TODO: handle Reject UPIU Response */
@@ -8059,6 +8102,9 @@ static int ufshcd_eh_device_reset_handler(struct scsi_cmnd *cmd)
 out:
 	hba->req_abort_count = 0;
 	if (!err) {
+#ifdef CONFIG_UFSHPB
+		ufsf_hpb_reset_lu(hba->ufsf);
+#endif
 		err = SUCCESS;
 	} else {
 		dev_err(hba->dev, "%s: failed with err %d\n", __func__, err);
@@ -8288,6 +8334,9 @@ static int ufshcd_host_reset_and_restore(struct ufs_hba *hba)
 	ufshcd_hba_stop(hba, false);
 	hba->silence_err_logs = true;
 	ufshcd_complete_requests(hba);
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_reset_host(hba->ufsf);
+#endif
 	hba->silence_err_logs = false;
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
 
@@ -9373,7 +9422,13 @@ reinit:
 			hba->clk_scaling.is_suspended = false;
 		}
 
+#ifdef CONFIG_UFSHPB
+		ufsf_device_check(hba);
+#endif
 		scsi_scan_host(hba->host);
+#ifdef CONFIG_UFSHPB
+		ufsf_hpb_init(hba->ufsf);
+#endif
 		pm_runtime_put_sync(hba->dev);
 	}
 
@@ -9388,6 +9443,9 @@ out:
 		ufshcd_set_ufs_dev_poweroff(hba);
 		ufshcd_set_link_off(hba);
 	}
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_reset(hba->ufsf);
+#endif
 
 	/*
 	 * If we failed to initialize the device or the device is not
@@ -10556,6 +10614,10 @@ static int ufshcd_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	if (ret)
 		goto out;
 
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_suspend(hba->ufsf);
+#endif
+
 	/*
 	 * If we can't transition into any of the low power modes
 	 * just gate the clocks.
@@ -10695,6 +10757,9 @@ enable_gating:
 	hba->clk_gating.is_suspended = false;
 	ufshcd_release_all(hba);
 	ufshcd_crypto_resume(hba, pm_op);
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_resume(hba->ufsf);
+#endif
 out:
 	hba->pm_op_in_progress = 0;
 
@@ -10818,6 +10883,10 @@ static int ufshcd_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 
 	if (hba->clk_scaling.is_allowed)
 		ufshcd_resume_clkscaling(hba);
+
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_resume(hba->ufsf);
+#endif
 
 	/* Set Auto-Hibernate timer if supported */
 	ufshcd_set_auto_hibern8_timer(hba);
@@ -11102,6 +11171,9 @@ EXPORT_SYMBOL(ufshcd_shutdown);
  */
 void ufshcd_remove(struct ufs_hba *hba)
 {
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_release(hba->ufsf);
+#endif
 	ufs_sysfs_remove_nodes(hba->dev);
 	scsi_remove_host(hba->host);
 	/* disable interrupts */
@@ -11130,6 +11202,9 @@ EXPORT_SYMBOL_GPL(ufshcd_remove);
  */
 void ufshcd_dealloc_host(struct ufs_hba *hba)
 {
+#ifdef CONFIG_UFSFEATURE
+	kfree(hba->ufsf);
+#endif
 	scsi_host_put(hba->host);
 }
 EXPORT_SYMBOL_GPL(ufshcd_dealloc_host);
@@ -11179,6 +11254,15 @@ int ufshcd_alloc_host(struct device *dev, struct ufs_hba **hba_handle)
 	hba = shost_priv(host);
 	hba->host = host;
 	hba->dev = dev;
+#ifdef CONFIG_UFSFEATURE
+	hba->ufsf = kzalloc(sizeof(*hba->ufsf), GFP_KERNEL);
+	if (!hba->ufsf) {
+		scsi_host_put(host);
+		err = -ENOMEM;
+		goto out_error;
+	}
+	hba->ufsf->hba = hba;
+#endif
 	*hba_handle = hba;
 	hba->sg_entry_size = sizeof(struct ufshcd_sg_entry);
 
@@ -11406,6 +11490,9 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 
 	ufshcd_cmd_log_init(hba);
 
+#ifdef CONFIG_UFSHPB
+	ufsf_hpb_set_init_state(hba->ufsf);
+#endif
 	async_schedule(ufshcd_async_scan, hba);
 
 	ufsdbg_add_debugfs(hba);
