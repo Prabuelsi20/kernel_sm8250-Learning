@@ -43,6 +43,10 @@ static DEFINE_MUTEX(zram_index_mutex);
 static int zram_major;
 static const char *default_compressor = CONFIG_ZRAM_DEF_COMP;
 
+#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
+#define ZRAM_MIN_DISKSIZE	(6ULL << 30)
+#endif
+
 #define ZRAM_MAX_ALGO_NAME_SZ	128
 
 /* Module params (documentation at end) */
@@ -2416,6 +2420,14 @@ static ssize_t disksize_store(struct device *dev,
 	disksize = memparse(buf, NULL);
 	if (!disksize)
 		return -EINVAL;
+
+#ifdef CONFIG_ZRAM_DEFAULT_SIZE_6GB
+	if (disksize < ZRAM_MIN_DISKSIZE) {
+		pr_info("Increasing requested disksize from %llu to %llu bytes\n",
+			disksize, (u64)ZRAM_MIN_DISKSIZE);
+		disksize = ZRAM_MIN_DISKSIZE;
+	}
+#endif
 
 	down_write(&zram->init_lock);
 	if (init_done(zram)) {

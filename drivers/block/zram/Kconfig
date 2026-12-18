@@ -14,6 +14,14 @@ config ZRAM
 
 	  See Documentation/admin-guide/blockdev/zram.rst for more information.
 
+config ZRAM_DEFAULT_SIZE_6GB
+	bool "Enforce a minimum 6 GiB zram disk size"
+	depends on ZRAM
+	help
+	  Increase non-zero disksize requests smaller than 6 GiB to 6 GiB
+	  before initializing zram. This is useful when userspace configures
+	  a smaller zram size during boot.
+
 config ZRAM_BACKEND_LZ4
 	bool "lz4 compression support"
 	depends on ZRAM
