@@ -1457,6 +1457,13 @@ u32 ufshcd_get_local_unipro_ver(struct ufs_hba *hba);
 
 void ufshcd_scsi_block_requests(struct ufs_hba *hba);
 void ufshcd_scsi_unblock_requests(struct ufs_hba *hba);
+#ifdef CONFIG_UFSHPB
+int ufshcd_hibern8_hold(struct ufs_hba *hba, bool async);
+int ufshcd_comp_scsi_upiu(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);
+int ufshcd_map_sg(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);
+void ufshcd_pm_qos_get(struct ufs_hba *hba);
+void ufshcd_pm_qos_put(struct ufs_hba *hba);
+#endif
 #ifdef CONFIG_UFSFEATURE
 int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
 			enum dev_cmd_type cmd_type, int timeout);

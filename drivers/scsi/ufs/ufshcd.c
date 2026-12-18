@@ -2721,7 +2721,11 @@ static void ufshcd_exit_clk_gating(struct ufs_hba *hba)
  *
  * Return 0 on success, non-zero on failure.
  */
+#ifdef CONFIG_UFSHPB
+int ufshcd_hibern8_hold(struct ufs_hba *hba, bool async)
+#else
 static int ufshcd_hibern8_hold(struct ufs_hba *hba, bool async)
+#endif
 {
 	int rc = 0;
 	unsigned long flags;
@@ -3399,7 +3403,11 @@ ufshcd_send_uic_cmd(struct ufs_hba *hba, struct uic_command *uic_cmd)
  *
  * Returns 0 in case of success, non-zero value in case of failure
  */
+#ifdef CONFIG_UFSHPB
+int ufshcd_map_sg(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+#else
 static int ufshcd_map_sg(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+#endif
 {
 	struct ufshcd_sg_entry *prd;
 	struct scatterlist *sg;
@@ -3670,7 +3678,11 @@ static int ufshcd_comp_devman_upiu(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
  * @hba: per adapter instance
  * @lrbp: pointer to local reference block
  */
+#ifdef CONFIG_UFSHPB
+int ufshcd_comp_scsi_upiu(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+#else
 static int ufshcd_comp_scsi_upiu(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+#endif
 {
 	u32 upiu_flags;
 	int ret = 0;
@@ -3796,13 +3808,21 @@ static void ufshcd_pm_qos_put_worker(struct work_struct *work)
 	mutex_unlock(&hba->pm_qos.lock);
 }
 
+#ifdef CONFIG_UFSHPB
+void ufshcd_pm_qos_get(struct ufs_hba *hba)
+#else
 static void ufshcd_pm_qos_get(struct ufs_hba *hba)
+#endif
 {
 	if (atomic_inc_return(&hba->pm_qos.count) == 1)
 		queue_work(system_unbound_wq, &hba->pm_qos.get_work);
 }
 
+#ifdef CONFIG_UFSHPB
+void ufshcd_pm_qos_put(struct ufs_hba *hba)
+#else
 static void ufshcd_pm_qos_put(struct ufs_hba *hba)
+#endif
 {
 	if (atomic_dec_return(&hba->pm_qos.count) == 0)
 		queue_work(system_unbound_wq, &hba->pm_qos.put_work);
