@@ -22,6 +22,9 @@
 /* Kill up to this many victims per reclaim */
 #define MAX_VICTIMS 1024
 
+/* Protect foreground and perceptible apps from Simple LMK */
+#define MIN_OOM_SCORE_ADJ 970
+
 /* Timeout in jiffies for each reclaim */
 #define RECLAIM_EXPIRES msecs_to_jiffies(CONFIG_ANDROID_SIMPLE_LMK_TIMEOUT_MSEC)
 
@@ -99,7 +102,7 @@ static unsigned long find_victims(int *vindex)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
-		if (adj < 0 ||
+		if (adj < MIN_OOM_SCORE_ADJ ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
 			continue;
