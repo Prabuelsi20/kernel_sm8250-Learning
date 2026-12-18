@@ -2697,14 +2697,19 @@ static inline int ufshpb_version_check(struct ufshpb_dev_info *hpb_dev_info)
 
 void ufshpb_get_dev_info(struct ufshpb_dev_info *hpb_dev_info, u8 *desc_buf)
 {
+	u32 ext_features;
 	int ret;
 
 	hpb_dev_info->hpb_device = false;
+	ext_features = LI_EN_32(desc_buf +
+				DEVICE_DESC_PARAM_EXT_UFS_FEATURE_SUP);
 
-	if (desc_buf[DEVICE_DESC_PARAM_UFS_FEAT] & UFS_FEATURE_SUPPORT_HPB_BIT)
-		INIT_INFO("bUFSFeaturesSupport: HPB is set");
+	if ((desc_buf[DEVICE_DESC_PARAM_UFS_FEAT] &
+	     UFS_FEATURE_SUPPORT_HPB_BIT) ||
+	    (ext_features & UFS_EXT_FEATURE_SUPPORT_HPB_BIT))
+		INIT_INFO("HPB is supported");
 	else {
-		INIT_INFO("bUFSFeaturesSupport: HPB not support");
+		INIT_INFO("HPB is not supported");
 		return;
 	}
 

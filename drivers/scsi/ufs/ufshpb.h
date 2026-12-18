@@ -69,6 +69,7 @@
 
 /* Description */
 #define UFS_FEATURE_SUPPORT_HPB_BIT		0x80
+#define UFS_EXT_FEATURE_SUPPORT_HPB_BIT		0x00000080
 
 /* Response UPIU types */
 #define HPB_RSP_NONE				0x00
