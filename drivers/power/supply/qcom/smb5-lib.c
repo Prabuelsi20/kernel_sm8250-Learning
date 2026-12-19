@@ -45,9 +45,6 @@
 
 bool off_charge_flag;
 static bool first_boot_flag;
-#ifdef CONFIG_BYPASS_CHARGING
-static int bypass_charging = 0;
-#endif
 
 static void update_sw_icl_max(struct smb_charger *chg, int pst);
 static int smblib_get_prop_typec_mode(struct smb_charger *chg);
@@ -2401,10 +2398,9 @@ int smblib_get_prop_input_suspend(struct smb_charger *chg,
 				  union power_supply_propval *val)
 {
 #ifdef CONFIG_BYPASS_CHARGING
-	/* Keep input_suspend boolean for userspace.  Any nonzero value means
-	 * charging is suspended; the bypass flag is tracked separately. */
-	val->intval = (get_client_vote(chg->chg_disable_votable,
-				       BYPASS_VOTER) == 1);
+	val->intval = get_client_vote(chg->chg_disable_votable,
+				      BYPASS_VOTER) == 1 ?
+			READ_ONCE(chg->bypass_charging) : 0;
 #else
 	val->intval
 		= (get_client_vote(chg->usb_icl_votable, USER_VOTER) == 0)
@@ -3176,6 +3172,11 @@ int smblib_set_prop_input_suspend(struct smb_charger *chg,
 {
 	int rc;
 
+#ifdef CONFIG_BYPASS_CHARGING
+	if (val->intval < 0 || val->intval > 2)
+		return -EINVAL;
+#endif
+
 	/* vote 0mA when suspended */
 #ifdef CONFIG_BYPASS_CHARGING
 	rc = vote(chg->usb_icl_votable, USER_VOTER, false, 0);
@@ -3205,17 +3206,17 @@ int smblib_set_prop_input_suspend(struct smb_charger *chg,
 	 * battery is not charged. */
 	if (val->intval) {
 		rc = vote(chg->chg_disable_votable, BYPASS_VOTER, true, 0);
-		bypass_charging = (val->intval == 2);
 	} else {
 		rc = vote(chg->chg_disable_votable, BYPASS_VOTER, false, 0);
-		bypass_charging = false;
 	}
 
- 	if (rc < 0) {
-  		smblib_err(chg, "Couldn't vote to %d input_suspend rc=%d\n",
-  			val->intval, rc);
-  		return rc;
-  	}
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't vote to %d input_suspend rc=%d\n",
+			   val->intval, rc);
+		return rc;
+	}
+
+	WRITE_ONCE(chg->bypass_charging, val->intval);
 
 #endif
 	power_supply_changed(chg->batt_psy);
@@ -3615,7 +3616,7 @@ static void smblib_thermal_setting_work(struct work_struct *work)
 			thermal_setting_work.work);
 
 #ifdef CONFIG_BYPASS_CHARGING
-	if (bypass_charging)
+	if (READ_ONCE(chg->bypass_charging) == 2)
 		chg->pps_thermal_level = 0;
 #endif
 
@@ -3679,7 +3680,7 @@ int smblib_set_prop_system_temp_level(struct smb_charger *chg,
 #endif
 
 #ifdef CONFIG_BYPASS_CHARGING
-	if (bypass_charging)
+	if (READ_ONCE(chg->bypass_charging) == 2)
 		chg->system_temp_level = 0;
 #endif
 
@@ -8280,6 +8281,27 @@ static void smblib_micro_usb_plugin(struct smb_charger *chg, bool vbus_rising)
 	}
 }
 
+#ifdef CONFIG_BYPASS_CHARGING
+static void smblib_clear_bypass_on_unplug(struct smb_charger *chg)
+{
+	int rc;
+
+	if (!READ_ONCE(chg->bypass_charging))
+		return;
+
+	rc = vote(chg->chg_disable_votable, BYPASS_VOTER, false, 0);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't clear bypass vote on USB removal rc=%d\n",
+			   rc);
+		return;
+	}
+
+	WRITE_ONCE(chg->bypass_charging, 0);
+	if (chg->batt_psy)
+		power_supply_changed(chg->batt_psy);
+}
+#endif
+
 void smblib_usb_plugin_hard_reset_locked(struct smb_charger *chg)
 {
 	int rc;
@@ -8313,6 +8335,9 @@ void smblib_usb_plugin_hard_reset_locked(struct smb_charger *chg)
 		if (chg->six_pin_step_charge_enable)
 			smblib_get_start_vbat_before_step_charge(chg);
 	} else {
+#ifdef CONFIG_BYPASS_CHARGING
+		smblib_clear_bypass_on_unplug(chg);
+#endif
 		if (chg->wa_flags & BOOST_BACK_WA) {
 			data = chg->irq_info[SWITCHER_POWER_OK_IRQ].irq_data;
 			if (data) {
@@ -8448,6 +8473,9 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 			queue_delayed_work(system_power_efficient_wq, &chg->after_ffc_chg_dis_work,
 					msecs_to_jiffies(FFC_DISABLE_CHG_RECHECK_DELAY_10S));
 	} else {
+#ifdef CONFIG_BYPASS_CHARGING
+		smblib_clear_bypass_on_unplug(chg);
+#endif
 		/* when vbus absent, disable batt_temp irq wakeup */
 		if (chg->irq_info[BAT_TEMP_IRQ].irq && chg->batt_temp_irq_enabled) {
 			disable_irq_wake(chg->irq_info[BAT_TEMP_IRQ].irq);
