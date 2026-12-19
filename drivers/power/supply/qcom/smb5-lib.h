@@ -627,9 +627,6 @@ struct smb_charger {
 	enum power_supply_type		real_charger_type;
 	enum power_supply_type		wireless_charger_type;
 	enum power_supply_type		quick_charge_type_info;
-#ifdef CONFIG_BYPASS_CHARGING
-	int				bypass_charging;
-#endif
 
 	/* notifiers */
 	struct notifier_block	nb;
