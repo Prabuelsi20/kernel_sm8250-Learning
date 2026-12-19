@@ -80,6 +80,27 @@ config MQ_IOSCHED_KYBER
 	  synchronous writes, it will self-tune queue depths to achieve that
 	  goal.
 
+config MQ_IOSCHED_SSG
+	bool "Samsung Generic I/O scheduler"
+	help
+	  Schedule single-hardware-queue blk-mq requests using deadlines
+	  and limit asynchronous writes under contention. SSG keeps separate
+	  read, write and boosted request lists. It does not support zoned
+	  devices or queues with multiple hardware contexts.
+
+	  If unsure, say N.
+
+config MQ_IOSCHED_SSG_CGROUP
+	bool "SSG I/O priority classes"
+	depends on MQ_IOSCHED_SSG && BLK_CGROUP
+	help
+	  Limit background scheduler tag allocation and prioritize top-app
+	  requests according to the blkio and CPU cgroups of the issuer.
+	  Non-root blkio groups take precedence over CPU profiles. Limits
+	  apply to request allocation, not to a fixed bandwidth in bytes.
+
+	  If unsure, say N.
+
 config IOSCHED_BFQ
 	tristate "BFQ I/O scheduler"
 	default n

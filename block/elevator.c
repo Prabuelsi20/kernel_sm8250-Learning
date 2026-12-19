@@ -992,6 +992,16 @@ int elevator_init_mq(struct request_queue *q)
 	if (unlikely(q->elevator))
 		goto out;
 
+	if (IS_ENABLED(CONFIG_MQ_IOSCHED_SSG) && !blk_queue_is_zoned(q)) {
+		e = elevator_get(q, "ssg", false);
+		if (e) {
+			if (!blk_mq_init_sched(q, e))
+				return 0;
+			elevator_put(e);
+			q->nr_requests = q->tag_set->queue_depth;
+		}
+	}
+
 	if (IS_ENABLED(CONFIG_IOSCHED_BFQ)) {
 		e = elevator_get(q, "bfq", false);
 		if (!e)
