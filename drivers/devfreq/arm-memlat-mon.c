@@ -38,6 +38,8 @@ enum common_ev_idx {
 #define INST_EV		0x08
 #define CYC_EV		0x11
 #define DEFAULT_UPDATE_MS 100
+#define MIN_UPDATE_MS 10
+#define MAX_UPDATE_MS 500
 
 enum mon_type {
 	MEMLAT_CPU_GRP,
@@ -141,6 +143,7 @@ struct memlat_cpu_grp {
 	atomic_t		kick;
 	struct hrtimer		timer;
 	unsigned int		update_ms;
+	unsigned int		default_update_ms;
 
 	unsigned int		num_mons;
 	unsigned int		num_inited_mons;
@@ -437,7 +440,7 @@ static void set_update_ms(struct memlat_cpu_grp *cpu_grp)
 	}
 
 	if (!requested && cpu_grp->num_active_mons)
-		interval = DEFAULT_UPDATE_MS;
+		interval = cpu_grp->default_update_ms;
 	if (interval == cpu_grp->update_ms)
 		return;
 
@@ -628,6 +631,7 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	struct memlat_cpu_grp *cpu_grp;
 	int ret = 0;
 	unsigned int event_id, num_cpus, num_mons;
+	unsigned int update_ms = DEFAULT_UPDATE_MS;
 
 	cpu_grp = devm_kzalloc(dev, sizeof(*cpu_grp), GFP_KERNEL);
 	if (!cpu_grp)
@@ -636,6 +640,21 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	if (get_mask_from_dev_handle(pdev, &cpu_grp->cpus)) {
 		dev_err(dev, "No CPUs specified.\n");
 		return -ENODEV;
+	}
+
+	if (of_find_property(dev->of_node, "qcom,update-interval-ms", NULL)) {
+		ret = of_property_read_u32(dev->of_node,
+					   "qcom,update-interval-ms",
+					   &update_ms);
+		if (ret) {
+			dev_err(dev, "Failed to read update interval: %d\n", ret);
+			return ret;
+		}
+	}
+
+	if (update_ms < MIN_UPDATE_MS || update_ms > MAX_UPDATE_MS) {
+		dev_err(dev, "Invalid update interval %u ms\n", update_ms);
+		return -EINVAL;
 	}
 
 	num_mons = of_get_available_child_count(dev->of_node);
@@ -689,6 +708,7 @@ static int memlat_cpu_grp_probe(struct platform_device *pdev)
 	init_waitqueue_head(&cpu_grp->waitq);
 	atomic_set(&cpu_grp->kick, 0);
 	cpu_grp->update_ms = UINT_MAX;
+	cpu_grp->default_update_ms = update_ms;
 
 	dev_set_drvdata(dev, cpu_grp);
 
