@@ -392,7 +392,7 @@ static void memcg_destroy_list_lru_node(struct list_lru_node *nlru)
 	kvfree(memcg_lrus);
 }
 
-static void kvfree_rcu(struct rcu_head *head)
+static void memcg_list_lru_rcu_free(struct rcu_head *head)
 {
 	struct list_lru_memcg *mlru;
 
@@ -431,7 +431,7 @@ static int memcg_update_list_lru_node(struct list_lru_node *nlru,
 	rcu_assign_pointer(nlru->memcg_lrus, new);
 	spin_unlock_irq(&nlru->lock);
 
-	call_rcu(&old->rcu, kvfree_rcu);
+	call_rcu(&old->rcu, memcg_list_lru_rcu_free);
 	return 0;
 }
 
