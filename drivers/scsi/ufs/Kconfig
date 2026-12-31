@@ -148,3 +148,20 @@ config SCSI_UFS_CRYPTO_QTI
 	 Enable Vendor Crypto Engine Support in UFS
 	 Enabling this allows kernel to use UFS crypto operations defined
 	 and implemented by QTI.
+
+config SCSI_UFSHPB
+	bool "UFS Host Performance Booster support"
+	depends on SCSI_UFSHCD
+	select UFSFEATURE
+	select UFSHPB
+	help
+	  Enable Host Performance Booster support for UFS devices that
+	  advertise HPB capability.
+
+config UFSFEATURE
+	bool
+	depends on SCSI_UFSHCD
+
+config UFSHPB
+	bool
+	depends on UFSFEATURE
