@@ -1701,6 +1701,9 @@ futex_wake(u32 __user *uaddr, unsigned int flags, int nr_wake, u32 bitset)
 	if (unlikely(ret != 0))
 		goto out;
 
+	if (!nr_wake)
+		goto out_put_key;
+
 	hb = hash_futex(&key);
 
 	/* Make sure we really have tasks to wakeup */
