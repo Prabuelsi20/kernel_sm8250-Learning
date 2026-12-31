@@ -7,11 +7,11 @@ this file is for attribution only of alioth
 #include "alioth-audio-overlay.dtsi"
 
 &cpu0_memlat_cpugrp {
-	qcom,update-interval-ms = <50>;
+	qcom,update-interval-ms = <20>;
 };
 
 &cpu4_memlat_cpugrp {
-	qcom,update-interval-ms = <50>;
+	qcom,update-interval-ms = <20>;
 };
 
 &firmware {
