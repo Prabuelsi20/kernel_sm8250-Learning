@@ -3364,6 +3364,14 @@ static int should_skip_vma(unsigned long start, unsigned long end, struct mm_wal
 	return shmem_mapping(mapping) ? !priv->can_swap : !mapping->a_ops->readpage;
 }
 
+static struct vm_area_struct *lru_gen_next_vma(struct vm_area_struct *vma)
+{
+	struct vma_iterator vmi;
+
+	vma_iter_init(&vmi, vma->vm_mm, vma->vm_end);
+	return vma_next(&vmi);
+}
+
 /*
  * Some userspace memory allocators map many single-page VMAs. Instead of
  * returning back to the PGD table for each of such VMAs, finish an entire PMD
@@ -3380,7 +3388,7 @@ static bool get_next_vma(struct mm_walk *walk, unsigned long mask, unsigned long
 
 	while (walk->vma) {
 		if (next >= walk->vma->vm_end) {
-			walk->vma = walk->vma->vm_next;
+			walk->vma = lru_gen_next_vma(walk->vma);
 			continue;
 		}
 
@@ -3388,7 +3396,7 @@ static bool get_next_vma(struct mm_walk *walk, unsigned long mask, unsigned long
 			return false;
 
 		if (should_skip_vma(walk->vma->vm_start, walk->vma->vm_end, walk)) {
-			walk->vma = walk->vma->vm_next;
+			walk->vma = lru_gen_next_vma(walk->vma);
 			continue;
 		}
 
@@ -3738,7 +3746,7 @@ static void walk_mm(struct lruvec *lruvec, struct mm_struct *mm, struct lru_gen_
 		/* the caller might be holding the lock for write */
 		if (down_read_trylock(&mm->mmap_sem)) {
 			unsigned long start = walk->next_addr;
-			unsigned long end = mm->highest_vm_end;
+			unsigned long end = TASK_SIZE;
 
 			err = walk_page_range(mm, start, end,
 			                      &walk_ops, walk);
