@@ -1530,8 +1530,8 @@ evict_fail:
 	return -EPERM;
 }
 
-static inline struct
-ufshpb_rsp_field *ufshpb_get_hpb_rsp(struct ufshcd_lrb *lrbp)
+static inline struct ufshpb_rsp_field *
+ufshpb_get_hpb_rsp(struct ufshcd_lrb *lrbp)
 {
 	return (struct ufshpb_rsp_field *)&lrbp->ucd_rsp_ptr->sr.sense_data_len;
 }
