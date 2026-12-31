@@ -751,7 +751,7 @@ int ufshpb_prepare_add_lrbp(struct ufsf_feature *ufsf, int add_tag)
 	}
 
 	/* Vote PM QoS for the pre_req */
-	ufshcd_vops_pm_qos_req_start(hba, pre_cmd->request);
+	ufshcd_pm_qos_get(hba);
 
 	err = ufshcd_comp_scsi_upiu(hba, add_lrbp);
 	if (err)
@@ -763,7 +763,7 @@ int ufshpb_prepare_add_lrbp(struct ufsf_feature *ufsf, int add_tag)
 
 	return 0;
 map_err:
-	ufshcd_vops_pm_qos_req_end(hba, pre_cmd->request, true);
+	ufshcd_pm_qos_put(hba);
 	ufshcd_release_all(hba);
 hold_err:
 	add_lrbp->cmd = NULL;
